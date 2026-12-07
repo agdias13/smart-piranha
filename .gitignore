@@ -1,5 +1,6 @@
-# Segredos: NUNCA subir
+# Segredos e ajustes pessoais: NUNCA subir
 .env
+config_local.py
 
 # Ambiente Python
 .venv/

@@ -61,7 +61,17 @@ wget https://alphacephei.com/vosk/models/vosk-model-small-pt-0.3.zip && unzip vo
 python3 -m piper.download_voices pt_BR-faber-medium
 ```
 
-Depois, ajuste o `config.py` (calibração dos servos, voz, localização) e rode:
+Depois, ajuste o `config.py` (calibração dos servos, voz, localização). Ajustes pessoais, como
+a sua cidade e o ID da sua voz na Fish Audio, podem ir num `config_local.py` (fica fora do Git):
+
+```python
+# config_local.py: sobrescreve qualquer linha do config.py
+CIDADE = "Sua cidade"
+ESTADO = "Seu estado"
+FISH_VOICE_ID = "id-da-sua-voz"
+```
+
+E rode:
 
 ```bash
 python3 main.py
@@ -81,10 +91,11 @@ python3 tracker.py                     # só o rastreamento
 
 ## Apps do desktop (Windows)
 
-Copie a pasta `para o pc/` para o PC e ajuste `PIRANHA = "http://IP-DO-PI:8090"` no topo de cada
+Copie a pasta `desktop/` para o PC e ajuste `PIRANHA = "http://IP-DO-PI:8090"` no topo de cada
 arquivo. Abra com dois cliques (ou `pythonw arquivo.pyw`). Para abrir com o Windows, crie um
 atalho em `shell:startup`.
 
 ## Segredos
 
-As chaves ficam em `.env` (veja `.env.example`), que o `.gitignore` mantém fora do repositório.
+As chaves ficam em `.env` (veja `.env.example`) e os ajustes pessoais em `config_local.py`.
+O `.gitignore` mantém os dois fora do repositório.
