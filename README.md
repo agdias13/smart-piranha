@@ -81,7 +81,7 @@ python3 tracker.py                     # só o rastreamento
 
 ## Apps do desktop (Windows)
 
-Copie a pasta `desktop/` para o PC e ajuste `PIRANHA = "http://IP-DO-PI:8090"` no topo de cada
+Copie a pasta `para o pc/` para o PC e ajuste `PIRANHA = "http://IP-DO-PI:8090"` no topo de cada
 arquivo. Abra com dois cliques (ou `pythonw arquivo.pyw`). Para abrir com o Windows, crie um
 atalho em `shell:startup`.
 
