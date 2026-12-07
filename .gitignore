@@ -1,0 +1,22 @@
+# Segredos: NUNCA subir
+.env
+
+# Ambiente Python
+.venv/
+__pycache__/
+*.pyc
+
+# Gerados em uso (cada Pi tem os seus)
+voice_cache/
+water_log.jsonl
+*.tmp
+
+# Modelos grandes: baixados pelo setup (veja o README)
+vosk-model-*/
+*.onnx
+*.onnx.json
+*.zip
+
+# Backups e posição das janelas do desktop
+config.antigo.py
+*_pos.json

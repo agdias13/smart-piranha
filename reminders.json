@@ -1,0 +1,5 @@
+[{"name": "alongamento", "every_min": 60, "from": "09:00", "to": "17:00",
+ "say": ["[mandona] Uma hora sentada! Levanta e alonga, Amanda.",
+         "[dramática] Minhas folhas estão travadas só de te ver nessa cadeira. Alonga!"]},
+{"name": "almoço", "time": "11:45", "say": "[animada] Hora de pensar no almoço!"}
+]

@@ -1,0 +1,10 @@
+# Instale dentro da .venv:  pip install -r requirements.txt
+# (a .venv é criada com --system-site-packages para usar picamera2 e opencv do sistema)
+adafruit-circuitpython-servokit
+numpy
+sounddevice
+schedule
+anthropic
+vosk
+piper-tts
+faster-whisper
