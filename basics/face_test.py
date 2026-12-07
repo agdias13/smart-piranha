@@ -9,7 +9,7 @@ cam.configure(cam.create_video_configuration(main={"size": (W, H), "format": "RG
 cam.start()
 cam.set_controls({"AfMode": controls.AfModeEnum.Continuous})   # keep refocusing
 
-detector = cv2.FaceDetectorYN.create("../face_detection_yunet.onnx", "", (W, H), 0.8)
+detector = cv2.FaceDetectorYN.create("face_detection_yunet.onnx", "", (W, H), 0.8)
 
 while True:
     frame = cam.capture_array()
