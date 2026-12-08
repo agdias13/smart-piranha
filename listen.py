@@ -4,9 +4,11 @@
 - O pedido é transcrito (Fish Audio, Whisper ou Vosk: TRANSCRIBER no config.py) e entendido pela Claude (brain.py).
 - Funciona dos dois jeitos: "Piranha, marca alongamento" de uma vez,
   ou "Piranha." ... (ela pergunta o que você quer) ... "Marca alongamento".
-- Ao ouvir "piranha" ela dá uma mordidinha na hora e fala um "Hmm..." enquanto pensa.
+- Ao ouvir "piranha" ela acorda (se estava dormindo) e dá uma mordidinha na hora e fala um "Hmm..." enquanto pensa.
 - Enquanto a piranha fala, o microfone é ignorado, para ela não ouvir a si mesma.
+- "Deixa quieto", "nada não", "esquece"... cancelam o pedido (lista em CANCEL_PHRASES no config.py).
 - Em reunião (botão de reunião do PC), ela não escuta nada.
+- Se o microfone parar de mandar som (MIC_TIMEOUT segundos), ele é reaberto sozinho.
 
 Testes:
     python3 listen.py --nivel     mostra o volume do microfone (para ajustar SILENCE_RMS no config.py)
@@ -17,7 +19,7 @@ from pathlib import Path
 import numpy as np
 import sounddevice as sd
 from vosk import KaldiRecognizer, Model, SetLogLevel
-from talk import busy, speak, speak_async
+from talk import awake, busy, listening, speak, speak_async
 import brain
 import config
 import meeting
@@ -40,6 +42,11 @@ MUTE_AFTER_SPEAKING = _cfg("MUTE_AFTER_SPEAKING", 0.6)
 TRANSCRIBER = _cfg("TRANSCRIBER", "fish")
 WHISPER_SIZE = _cfg("WHISPER_SIZE", "base")
 ASR_MODEL = _cfg("FISH_ASR_MODEL", "transcribe-2-pro")
+CANCEL_PHRASES = _cfg("CANCEL_PHRASES", [
+    "deixa quieto", "deixa pra la", "deixa para la", "nada nao", "nada", "esquece",
+    "cancela", "cancelar", "nao precisa", "nao e nada", "deixa", "foi engano",
+])
+MIC_TIMEOUT = _cfg("MIC_TIMEOUT", 3)          # segundos sem som do microfone = travou, reabre
 
 HERE = Path(__file__).resolve().parent
 RATE = 16000
@@ -57,14 +64,31 @@ THINKING = [
 ]
 ASK_AGAIN = "[impaciente] Hm? Fala, tô ouvindo."
 ERROR = "[sem graça] Ih, deu ruim. Tenta de novo?"
+CANCELED = [
+    "[dando de ombros] Tá bom, então.",
+    "[revirando os olhos] Me acordou à toa, né?",
+    "[tranquila] Beleza, deixa quieto.",
+]
 
 _q = queue.Queue()
 _vosk_model = None
 _whisper = None
 
 
+class MicStalled(Exception):
+    """O microfone parou de mandar áudio."""
+
+
 def _callback(indata, frames, t, status):
     _q.put(bytes(indata))
+
+
+def _get():
+    """Próximo bloco do microfone. Se nada chegar em MIC_TIMEOUT segundos, o microfone travou."""
+    try:
+        return _q.get(timeout=MIC_TIMEOUT)
+    except queue.Empty:
+        raise MicStalled()
 
 
 def _rms(block):
@@ -83,19 +107,34 @@ def _drain():
 
 def _record(pre=(), wait_for_speech=1.2):
     """Grava até END_SILENCE de silêncio depois da fala (ou desiste se ninguém falar)."""
+    listening.set()                                  # a cabeça para enquanto grava
+    try:
+        return _record_audio(pre, wait_for_speech)
+    finally:
+        listening.clear()
+
+
+def _record_audio(pre, wait_for_speech):
     frames = list(pre)
     heard, silent, t = False, 0.0, 0.0
+    levels = []
     while t < MAX_COMMAND:
-        b = _q.get()
+        b = _get()
         frames.append(b)
         dt = _seconds(b)
         t += dt
-        if _rms(b) > SILENCE_RMS:
+        level = _rms(b)
+        levels.append(level)
+        if level > SILENCE_RMS:
             heard, silent = True, 0.0
         else:
             silent += dt
         if silent >= END_SILENCE and (heard or t >= wait_for_speech):
             break
+    if levels:                                       # para ajustar SILENCE_RMS com a piranha montada
+        tail = levels[-int(END_SILENCE / 0.25) - 2:]
+        print(f"[ouvido] volume na gravação: menor {min(levels):.0f}, maior {max(levels):.0f}, "
+              f"final {' '.join(f'{x:.0f}' for x in tail)}  (SILENCE_RMS = {SILENCE_RMS})")
     return b"".join(frames)
 
 
@@ -164,6 +203,25 @@ def _strip_wake(text):
     return re.sub(rf"^\W*{WAKE_WORD}\W*", "", text, flags=re.IGNORECASE).strip()
 
 
+def _plain(text):
+    """Minúsculas, sem acentos e sem pontuação: "Nada, não!" -> "nada nao"."""
+    import unicodedata
+    text = unicodedata.normalize("NFD", text.lower())
+    text = "".join(c for c in text if unicodedata.category(c) != "Mn")
+    return " ".join(re.sub(r"[^\w\s]", " ", text).split())
+
+
+def _is_cancel(text):
+    """True se o pedido inteiro é só um "deixa quieto" (com, no máximo, um "ah", "não", "piranha"...)."""
+    words = _plain(text)
+    for filler in ("ah", "ai", "hum", "hmm", "ok", "ta", "tudo bem", "nao", "piranha", "por enquanto"):
+        words = re.sub(rf"\b{filler}\b", " ", words)
+    words = " ".join(words.split())
+    phrases = [_plain(p) for p in CANCEL_PHRASES]
+    plain = _plain(text)
+    return plain in phrases or words in phrases or words == ""
+
+
 def _chomp():
     """Mordidinha rápida quando ouve "piranha": reage na hora, sem som (o microfone segue gravando)."""
     def go():
@@ -205,6 +263,10 @@ def _handle_request(pre):
             print("[ouvido] não ouvi pedido nenhum")
             return
     print(f"[ouvido] pedido: {text!r}  (gravação {t_rec - t0:.1f} s, transcrição {t_asr - t_rec:.1f} s)")
+    if _is_cancel(text):
+        print("[ouvido] pedido cancelado")
+        speak(random.choice(CANCELED))
+        return
 
     speak_async(random.choice(THINKING), wait=False)    # "Hmm..." enquanto a Claude pensa
     reply = brain.handle(text)
@@ -229,20 +291,33 @@ def run():
         return
     _check_vocabulary(VOSK_MODEL)
     brain.start_context_refresher()                     # rotinas e lembretes em cache
-    threading.Thread(target=lambda: [_prepare(t) for t in (*THINKING, ASK_AGAIN, ERROR)],
+    threading.Thread(target=lambda: [_prepare(t) for t in (*THINKING, *CANCELED, ASK_AGAIN, ERROR)],
                      daemon=True).start()               # frases curtas já no cache
     global _vosk_model
     _vosk_model = Model(str(VOSK_MODEL))
     rec = KaldiRecognizer(_vosk_model, RATE, json.dumps([WAKE_WORD, "[unk]"]))
     if TRANSCRIBER == "whisper":
         _load_whisper()                                 # carrega já, para o 1º pedido não demorar
+    while True:
+        try:
+            _listen(rec)
+        except MicStalled:
+            print("[ouvido] o microfone parou de mandar som. Reabrindo...")
+        except sd.PortAudioError as e:
+            print(f"[ouvido] erro no microfone: {e}. Tentando de novo em 2 s...")
+        time.sleep(2)
+        _drain()
+
+
+def _listen(rec):
+    """Abre o microfone e fica esperando "piranha". Sai com MicStalled se o microfone travar."""
     pre = collections.deque(maxlen=int(PRE_ROLL * RATE / BLOCK))
     mute_until = 0.0
     with sd.RawInputStream(samplerate=RATE, blocksize=BLOCK, channels=1, dtype="int16",
                            device=MIC_DEVICE, callback=_callback):
         print(f"[ouvido] escutando... diga '{WAKE_WORD}'")
         while True:
-            b = _q.get()
+            b = _get()
             if busy.locked() or meeting.active():       # ela está falando, ou você está em reunião
                 mute_until = time.time() + MUTE_AFTER_SPEAKING
                 pre.clear()
@@ -258,10 +333,13 @@ def run():
             if WAKE_WORD not in heard:
                 continue
             print("[ouvido] ouvi 'piranha'!")
+            awake.set()                                 # acorda a cabeça, se estava dormindo
             _chomp()
             rec.Reset()
             try:
                 _handle_request(list(pre))
+            except MicStalled:
+                raise
             except urllib.error.HTTPError as e:
                 print(f"[ouvido] erro {e.code}: {e.read()[:300].decode(errors='replace')}")
                 speak(ERROR)
@@ -271,6 +349,7 @@ def run():
             pre.clear()
             _drain()
             mute_until = time.time() + MUTE_AFTER_SPEAKING
+            print(f"[ouvido] pronto, escutando de novo... diga '{WAKE_WORD}'")
 
 
 def show_levels(seconds=15):
@@ -280,7 +359,7 @@ def show_levels(seconds=15):
                            device=MIC_DEVICE, callback=_callback):
         end = time.time() + seconds
         while time.time() < end:
-            level = _rms(_q.get())
+            level = _rms(_get())
             print(f"{level:7.0f} " + "#" * int(level / 100))
     print(f"SILENCE_RMS deve ficar entre o nível do silêncio e o da sua fala (agora: {SILENCE_RMS}).")
 

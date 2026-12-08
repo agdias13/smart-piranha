@@ -30,7 +30,7 @@ CAMERA_SIZE = (320, 240)   # resolução usada para achar o rosto (menor = mais 
 GAIN = 3.0                 # quanto corrige por quadro quando o rosto está na borda da imagem
 DEADZONE = 0.10            # ignora desvios pequenos, para não tremer com você parada
 MAX_SPEED = 4.0            # graus por quadro: o máximo que a cabeça anda de uma vez
-SLEEP_AFTER = 30           # segundos sem ver ninguém até ela "dormir" (cabeça caída)
+SLEEP_AFTER = 600          # segundos sem ver ninguém até ela "dormir" (cabeça caída)
 PAN_SIGN, TILT_SIGN = -1, -1   # se um eixo segue para o lado errado, troque o sinal dele
 
 
@@ -63,7 +63,7 @@ WAKE_PAD = 0.4             # só Bluetooth: silêncio no começo para não corta
 # -----------------------------------------------------------------------------
 WAKE_WORD = "piranha"      # palavra que acorda a piranha
 MIC_DEVICE = None          # None = microfone padrão do sistema (escolha com: wpctl set-default)
-SILENCE_RMS = 650          # abaixo desse volume conta como silêncio. Meça com: python3 listen.py --nivel
+SILENCE_RMS = 1200          # abaixo desse volume conta como silêncio. Meça com: python3 listen.py --nivel
 END_SILENCE = 0.6          # segundos de silêncio que encerram o seu pedido (suba se ela te cortar)
 MAX_COMMAND = 10           # duração máxima de um pedido, em segundos
 PRE_ROLL = 2.0             # guarda os últimos segundos, para "Piranha, marca X" dito de uma vez

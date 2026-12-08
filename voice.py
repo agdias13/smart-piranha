@@ -13,15 +13,17 @@ frases repetidas, como lembretes e confirmações, tocam na hora e sem custo.
 Alto-falante: USB por padrão. Para Bluetooth, preencha SPEAKER_MAC no config.py
 (reconecta sozinho e compensa o atraso do Bluetooth no jaw).
 
+O som sai por um programa à parte (pw-play, ou aplay se não houver), e não pelo sounddevice:
+assim tocar a fala nunca trava o microfone, que o ouvido mantém aberto o tempo todo.
+
 Testes:
     python3 voice.py                         frase padrão
     python3 voice.py "Eu sou uma planta"     sua frase
     python3 voice.py --warm                  pré-gera as frases fixas (água e bom dia)
 """
-import hashlib, json, os, re, subprocess, sys, time, urllib.error, urllib.request, wave
+import hashlib, json, os, re, shutil, subprocess, sys, tempfile, time, urllib.error, urllib.request, wave
 from pathlib import Path
 import numpy as np
-import sounddevice as sd
 import config
 from motion import jaw
 
@@ -77,26 +79,49 @@ def ensure_speaker():
     time.sleep(2)
 
 
+PLAYER = shutil.which("pw-play") or shutil.which("aplay")
+
+
+def _start_player(audio, rate):
+    """Grava o áudio num WAV temporário e começa a tocar com pw-play/aplay. Devolve o processo."""
+    tmp = Path(tempfile.gettempdir()) / "piranha_fala.wav"
+    with wave.open(str(tmp), "wb") as f:
+        f.setnchannels(1)
+        f.setsampwidth(2)
+        f.setframerate(rate)
+        f.writeframes(audio.tobytes())
+    return subprocess.Popen([PLAYER, str(tmp)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
 def move_jaw_with(audio, rate):
     """Toca o áudio (array numpy int16) e mexe o jaw no ritmo."""
+    if not PLAYER:
+        print("[voz] não achei pw-play nem aplay. Instale com: sudo apt install pipewire-bin")
+        return
     if SPEAKER_MAC:
         ensure_speaker()
         audio = np.concatenate([np.zeros(int(rate * WAKE_PAD), dtype=np.int16), audio])
     closed = config.JAW["rest"]
     n = int(rate * CHUNK)
-    sd.play(audio, rate)
+    duration = len(audio) / rate
+    player = _start_player(audio, rate)
     start = time.time() + AUDIO_DELAY
-    for i in range(0, len(audio), n):
-        time.sleep(max(0, start + i / rate - time.time()))
-        chunk = audio[i:i + n].astype(np.float32)
-        level = min(1.0, np.sqrt(np.mean(chunk ** 2)) / LOUD)
-        if level < QUIET:
-            level = 0
-        jaw.aim(closed + level * (config.JAW_OPEN - closed))
+    try:
+        for i in range(0, len(audio), n):
+            time.sleep(max(0, start + i / rate - time.time()))
+            chunk = audio[i:i + n].astype(np.float32)
+            level = min(1.0, np.sqrt(np.mean(chunk ** 2)) / LOUD)
+            if level < QUIET:
+                level = 0
+            jaw.aim(closed + level * (config.JAW_OPEN - closed))
+            jaw.step(max_speed=JAW_SPEED)
+        player.wait(timeout=duration + 5)        # nunca espera para sempre
+    except subprocess.TimeoutExpired:
+        print("[voz] o alto-falante travou; parei a fala para não travar a piranha")
+        player.kill()
+    finally:
+        jaw.rest()
         jaw.step(max_speed=JAW_SPEED)
-    sd.wait()
-    jaw.rest()
-    jaw.step(max_speed=JAW_SPEED)
 
 
 def _fetch(text):

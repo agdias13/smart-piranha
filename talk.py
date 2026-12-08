@@ -9,6 +9,9 @@ import meeting
 from voice import say
 
 busy = threading.Lock()   # só uma fala por vez (o ouvido também usa isso para ignorar o microfone)
+listening = threading.Event()   # ligado enquanto o ouvido grava um pedido: a cabeça fica parada (servo faz barulho)
+awake = threading.Event()       # desligado = dormindo: a câmera não procura rosto até ouvir "piranha"
+awake.set()
 
 AFTER_MEETING = "[aliviada] Acabou a reunião? Enquanto você estava ocupada:"
 _missed = []              # lembretes guardados durante a reunião
