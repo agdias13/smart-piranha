@@ -2,8 +2,8 @@
 #  CONFIGURAÇÕES DA PIRANHA: tudo que dá para ajustar fica aqui.
 #  Depois de mudar algo, reinicie o main.py (Ctrl+C e rode de novo).
 #
-#  Chaves secretas (ANTHROPIC_API_KEY, FISH_API_KEY) e o endereço do Dashboard
-#  (DASHBOARD_URL) NÃO ficam aqui: ficam no arquivo .env, que não deve ser compartilhado.
+#  Chaves secretas (ANTHROPIC_API_KEY, FISH_API_KEY) e a chave do Kinvila
+#  (KINVILA_DEVICE_KEY) NÃO ficam aqui: ficam no arquivo .env, que não deve ser compartilhado.
 # =============================================================================
 
 
@@ -52,7 +52,7 @@ JAW_SPEED = 15             # graus por atualização. Menor = mais suave; maior 
 # -----------------------------------------------------------------------------
 #  4. ALTO-FALANTE
 # -----------------------------------------------------------------------------
-SPEAKER_MAC = "D5:58:17:93:1A:AB"         # alto-falante USB: deixe None.
+SPEAKER_MAC = None         # alto-falante USB: deixe None.
                            # Bluetooth: coloque o endereço, ex.: "AA:BB:CC:11:22:33"
 BT_DELAY = 0.2             # só Bluetooth: segundos que o som atrasa (segura a boca). Ajuste com "Pa. Pa. Pa."
 WAKE_PAD = 0.4             # só Bluetooth: silêncio no começo para não cortar a primeira palavra
@@ -68,6 +68,7 @@ END_SILENCE = 0.6          # segundos de silêncio que encerram o seu pedido (su
 MAX_COMMAND = 10           # duração máxima de um pedido, em segundos
 PRE_ROLL = 2.0             # guarda os últimos segundos, para "Piranha, marca X" dito de uma vez
 MUTE_AFTER_SPEAKING = 0.6  # ignora o microfone um pouco depois de ela falar (para não ouvir a si mesma)
+ANSWER_WINDOW = 8          # quando ela faz uma pergunta: segundos esperando você começar a responder
 
 TRANSCRIBER = "fish"       # quem transforma o pedido em texto:
                            # "fish"    = Fish Audio, nuvem: o mais preciso, precisa de crédito

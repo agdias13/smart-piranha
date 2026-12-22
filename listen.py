@@ -4,7 +4,9 @@
 - O pedido é transcrito (Fish Audio, Whisper ou Vosk: TRANSCRIBER no config.py) e entendido pela Claude (brain.py).
 - Funciona dos dois jeitos: "Piranha, marca alongamento" de uma vez,
   ou "Piranha." ... (ela pergunta o que você quer) ... "Marca alongamento".
+- O "piranha" só vale com certeza acima de WAKE_CONF; palavras parecidas (WAKE_DECOYS) não acordam.
 - Ao ouvir "piranha" ela acorda (se estava dormindo) e dá uma mordidinha na hora e fala um "Hmm..." enquanto pensa.
+- Quando ela faz uma pergunta, escuta a resposta direto por ANSWER_WINDOW segundos, sem precisar do "piranha".
 - Enquanto a piranha fala, o microfone é ignorado, para ela não ouvir a si mesma.
 - "Deixa quieto", "nada não", "esquece"... cancelam o pedido (lista em CANCEL_PHRASES no config.py).
 - Em reunião (botão de reunião do PC), ela não escuta nada.
@@ -33,12 +35,20 @@ def _cfg(name, default):
 
 # Ajustes (mude no config.py, seção OUVIDO)
 WAKE_WORD = _cfg("WAKE_WORD", "piranha")
+WAKE_CONF = _cfg("WAKE_CONF", 0.85)   # certeza mínima (0 a 1) para aceitar "piranha". Suba se ela acordar à toa
+# Palavras parecidas com "piranha": dão ao Vosk outra opção além de "piranha" para sons parecidos.
+WAKE_DECOYS = _cfg("WAKE_DECOYS", [
+    "pirata", "pirâmide", "piano", "piada", "picanha", "aranha", "banha", "manha", "ganha",
+    "pirralha", "paranhos", "para", "pira", "ranha", "cara", "piranhas",
+])
 MIC_DEVICE = _cfg("MIC_DEVICE", None)
 SILENCE_RMS = _cfg("SILENCE_RMS", 650)
 END_SILENCE = _cfg("END_SILENCE", 0.6)
 MAX_COMMAND = _cfg("MAX_COMMAND", 10)
 PRE_ROLL = _cfg("PRE_ROLL", 2.0)
 MUTE_AFTER_SPEAKING = _cfg("MUTE_AFTER_SPEAKING", 0.6)
+ANSWER_WINDOW = _cfg("ANSWER_WINDOW", 8)      # segundos para começar a responder uma pergunta dela
+MAX_QUESTIONS = 2                             # perguntas por pedido; depois disso ela desiste
 TRANSCRIBER = _cfg("TRANSCRIBER", "fish")
 WHISPER_SIZE = _cfg("WHISPER_SIZE", "base")
 ASR_MODEL = _cfg("FISH_ASR_MODEL", "transcribe-2-pro")
@@ -64,6 +74,7 @@ THINKING = [
 ]
 ASK_AGAIN = "[impaciente] Hm? Fala, tô ouvindo."
 ERROR = "[sem graça] Ih, deu ruim. Tenta de novo?"
+NO_ANSWER = "[dando de ombros] Deixa pra lá, então."
 CANCELED = [
     "[dando de ombros] Tá bom, então.",
     "[revirando os olhos] Me acordou à toa, né?",
@@ -136,6 +147,64 @@ def _record_audio(pre, wait_for_speech):
         print(f"[ouvido] volume na gravação: menor {min(levels):.0f}, maior {max(levels):.0f}, "
               f"final {' '.join(f'{x:.0f}' for x in tail)}  (SILENCE_RMS = {SILENCE_RMS})")
     return b"".join(frames)
+
+
+def _record_answer(seconds):
+    """Espera a resposta a uma pergunta por até `seconds`. Devolve (áudio, segundos que sobraram da janela).
+
+    Áudio None = ninguém falou, ou começou uma reunião. Se a piranha falar no meio (ex.: lembrete de água),
+    joga fora o que gravou e recomeça a janela depois, para não ouvir a si mesma.
+    """
+    before = collections.deque(maxlen=2)             # um pouco antes da fala, para não cortar o começo
+    frames, silent, spoken, left, mute = [], 0.0, 0.0, seconds, 0.0
+    listening.set()
+    try:
+        while True:
+            b = _get()
+            dt = _seconds(b)
+            if meeting.active():
+                return None, 0
+            if busy.locked():
+                before.clear()
+                frames, silent, spoken, left, mute = [], 0.0, 0.0, seconds, MUTE_AFTER_SPEAKING
+                continue
+            if mute > 0:
+                mute -= dt
+                continue
+            loud = _rms(b) > SILENCE_RMS
+            if not frames:
+                left -= dt
+                before.append(b)
+                if loud:
+                    frames = list(before)
+                elif left <= 0:
+                    return None, 0
+                continue
+            frames.append(b)
+            spoken += dt
+            silent = 0.0 if loud else silent + dt
+            if silent >= END_SILENCE or spoken >= MAX_COMMAND:
+                return b"".join(frames), left - spoken
+    finally:
+        listening.clear()
+
+
+def _listen_answer():
+    """Janela de escuta depois de uma pergunta. Devolve o texto da resposta, ou None se ninguém respondeu."""
+    end = time.time() + MUTE_AFTER_SPEAKING          # deixa passar o fim da própria voz
+    while time.time() < end:
+        _get()
+    _drain()
+    print(f"[ouvido] esperando a resposta ({ANSWER_WINDOW} s)...")
+    left = ANSWER_WINDOW
+    while left > 0:
+        pcm, left = _record_answer(left)
+        if pcm is None:
+            return None
+        text = _strip_wake(transcribe(pcm))
+        if len(text) >= 2:
+            return text
+    return None                                      # só barulho
 
 
 def _wav_bytes(pcm):
@@ -211,15 +280,18 @@ def _plain(text):
     return " ".join(re.sub(r"[^\w\s]", " ", text).split())
 
 
-def _is_cancel(text):
-    """True se o pedido inteiro é só um "deixa quieto" (com, no máximo, um "ah", "não", "piranha"...)."""
+def _is_cancel(text, answering=False):
+    """True se o pedido inteiro é só um "deixa quieto" (com, no máximo, um "ah", "não", "piranha"...).
+
+    answering=True (resposta a uma pergunta): só "ok" ou "não" é uma resposta, não um cancelamento.
+    """
     words = _plain(text)
     for filler in ("ah", "ai", "hum", "hmm", "ok", "ta", "tudo bem", "nao", "piranha", "por enquanto"):
         words = re.sub(rf"\b{filler}\b", " ", words)
     words = " ".join(words.split())
     phrases = [_plain(p) for p in CANCEL_PHRASES]
     plain = _plain(text)
-    return plain in phrases or words in phrases or words == ""
+    return plain in phrases or words in phrases or (words == "" and not answering)
 
 
 def _chomp():
@@ -268,20 +340,60 @@ def _handle_request(pre):
         speak(random.choice(CANCELED))
         return
 
+    pending = None
+    for asked in range(MAX_QUESTIONS + 1):              # o pedido e, se ela perguntar, as respostas
+        pending = _reply_to(text, pending, asked < MAX_QUESTIONS, t0, t_asr)
+        if not pending:
+            return
+        text = _listen_answer()
+        t0 = t_asr = time.time()
+        if text is None:
+            print("[ouvido] ninguém respondeu, desisti do pedido")
+            speak(NO_ANSWER, wait=False)                # wait=False: em reunião, não guarda para depois
+            return
+        print(f"[ouvido] resposta à pergunta: {text!r}")
+        if _is_cancel(text, answering=True):
+            print("[ouvido] pedido cancelado")
+            speak(random.choice(CANCELED), wait=False)
+            return
+
+
+def _reply_to(text, pending, can_ask, t0, t_asr):
+    """Pensa e fala. Devolve o pedido pendente se ela fez uma pergunta e dá para ouvir a resposta."""
     speak_async(random.choice(THINKING), wait=False)    # "Hmm..." enquanto a Claude pensa
-    reply = brain.handle(text)
+    reply, pending = brain.converse(text, pending, can_ask)
     t_brain = time.time()
     _prepare(reply)                                     # gera a voz enquanto o "Hmm" ainda toca
     t_voice = time.time()
     print(f"[ouvido] resposta: {reply!r}  (cérebro {t_brain - t_asr:.1f} s, voz {t_voice - t_brain:.1f} s, "
           f"total {t_voice - t0:.1f} s até começar a falar)")
-    speak(reply)
+    if pending and meeting.active():                    # pergunta não pode ficar guardada para depois da reunião
+        print("[ouvido] começou uma reunião, desisti da pergunta")
+        return None
+    return pending if speak(reply) else None
 
 
-def _check_vocabulary(model_dir):
+def _vocabulary(model_dir):
+    """Palavras que o modelo Vosk conhece (vazio se não der para ler)."""
     words = model_dir / "graph" / "words.txt"
-    if words.exists() and not any(line.split()[0] == WAKE_WORD for line in words.read_text().splitlines() if line):
+    try:
+        return {line.split()[0] for line in words.read_text().splitlines() if line.strip()}
+    except Exception:
+        return set()
+
+
+def _wake_grammar(model_dir):
+    vocab = _vocabulary(model_dir)
+    if vocab and WAKE_WORD not in vocab:
         print(f"[ouvido] atenção: '{WAKE_WORD}' não está no vocabulário do modelo Vosk")
+    decoys = [w for w in WAKE_DECOYS if w != WAKE_WORD and (not vocab or w in vocab)]
+    return json.dumps([WAKE_WORD, *decoys, "[unk]"])
+
+
+def _wake_confidence(result):
+    """Certeza (0 a 1) de que a frase final do Vosk tem a palavra de acordar; 0 se não tem."""
+    words = json.loads(result).get("result", [])
+    return max((w.get("conf", 0) for w in words if w.get("word") == WAKE_WORD), default=0)
 
 
 def run():
@@ -289,13 +401,13 @@ def run():
     if not VOSK_MODEL.exists():
         print(f"[ouvido] modelo Vosk não encontrado em {VOSK_MODEL}. Veja as instruções de instalação.")
         return
-    _check_vocabulary(VOSK_MODEL)
     brain.start_context_refresher()                     # rotinas e lembretes em cache
-    threading.Thread(target=lambda: [_prepare(t) for t in (*THINKING, *CANCELED, ASK_AGAIN, ERROR)],
+    threading.Thread(target=lambda: [_prepare(t) for t in (*THINKING, *CANCELED, NO_ANSWER, brain.GIVE_UP, ASK_AGAIN, ERROR)],
                      daemon=True).start()               # frases curtas já no cache
     global _vosk_model
     _vosk_model = Model(str(VOSK_MODEL))
-    rec = KaldiRecognizer(_vosk_model, RATE, json.dumps([WAKE_WORD, "[unk]"]))
+    rec = KaldiRecognizer(_vosk_model, RATE, _wake_grammar(VOSK_MODEL))
+    rec.SetWords(True)                                  # dá a certeza de cada palavra
     if TRANSCRIBER == "whisper":
         _load_whisper()                                 # carrega já, para o 1º pedido não demorar
     while True:
@@ -313,6 +425,7 @@ def _listen(rec):
     """Abre o microfone e fica esperando "piranha". Sai com MicStalled se o microfone travar."""
     pre = collections.deque(maxlen=int(PRE_ROLL * RATE / BLOCK))
     mute_until = 0.0
+    pending, pending_t = None, 0.0      # áudio guardado enquanto confere um possível "piranha"
     with sd.RawInputStream(samplerate=RATE, blocksize=BLOCK, channels=1, dtype="int16",
                            device=MIC_DEVICE, callback=_callback):
         print(f"[ouvido] escutando... diga '{WAKE_WORD}'")
@@ -321,23 +434,35 @@ def _listen(rec):
             if busy.locked() or meeting.active():       # ela está falando, ou você está em reunião
                 mute_until = time.time() + MUTE_AFTER_SPEAKING
                 pre.clear()
+                pending = None
                 rec.Reset()
                 continue
             if time.time() < mute_until:
                 continue
             pre.append(b)
-            if rec.AcceptWaveform(b):
-                heard = json.loads(rec.Result()).get("text", "")
-            else:
-                heard = json.loads(rec.PartialResult()).get("partial", "")
-            if WAKE_WORD not in heard:
+            if pending is not None:
+                pending.append(b)
+            if not rec.AcceptWaveform(b):
+                # Parcial: só um "talvez". Começa a guardar o áudio e espera a frase fechar para conferir.
+                if pending is None and WAKE_WORD in json.loads(rec.PartialResult()).get("partial", ""):
+                    pending, pending_t = list(pre), time.time()
+                elif pending is not None and time.time() - pending_t > MAX_COMMAND:
+                    pending = None
                 continue
-            print("[ouvido] ouvi 'piranha'!")
+            conf = _wake_confidence(rec.Result())
+            frames, pending = pending, None
+            if conf == 0:
+                continue
+            if conf < WAKE_CONF:
+                print(f"[ouvido] parecia '{WAKE_WORD}' (certeza {conf:.2f}), ignorei")
+                continue
+            request_audio = frames or list(pre)     # tudo desde o "piranha", mesmo se passou de PRE_ROLL
+            print(f"[ouvido] ouvi '{WAKE_WORD}'! (certeza {conf:.2f})")
             awake.set()                                 # acorda a cabeça, se estava dormindo
             _chomp()
             rec.Reset()
             try:
-                _handle_request(list(pre))
+                _handle_request(request_audio)  # o pedido pode já ter vindo junto com o "piranha"
             except MicStalled:
                 raise
             except urllib.error.HTTPError as e:

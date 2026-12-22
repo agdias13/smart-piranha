@@ -1,6 +1,6 @@
 """O cérebro da piranha: entende o pedido com a Claude API e executa as ações.
 
-Ferramentas: marcar rotina, criar e concluir lembretes, ver a agenda (Dashboard),
+Ferramentas: marcar rotina, criar e concluir lembretes e tarefas, ver a agenda (Kinvila),
 registrar goles e garrafas, status da água, e busca na web (notícias, clima...).
 A personalidade e o jeito de falar ficam em SYSTEM; a localização vem do config.py.
 
@@ -40,38 +40,71 @@ import water
 MODEL = getattr(config, "CLAUDE_MODEL", "claude-haiku-5-5")     # mude no config.py, seção CÉREBRO
 MAX_TURNS = 5                   # limite de idas e vindas com as ferramentas por pedido
 
+GIVE_UP = "[dando de ombros] Não entendi. Deixa pra lá, então."
+
 WEEKDAYS = ["segunda", "terça", "quarta", "quinta", "sexta", "sábado", "domingo"]
 
 TOOLS = [
     {
+        "name": "perguntar",
+        "description": "Faz uma pergunta em voz alta para a Amanda e escuta a resposta. Use sempre que faltar uma "
+                       "informação para fazer o que ela pediu (qual rotina, que dia, tarefa ou lembrete). "
+                       "Uma pergunta por vez. Não use para provocações nem para puxar conversa.",
+        "input_schema": {"type": "object", "properties": {
+            "pergunta": {"type": "string",
+                         "description": "A fala completa, curta: direção de voz entre colchetes e a pergunta. "
+                                        "Ex.: '[curiosa] Pra que dia é esse lembrete?'"}},
+            "required": ["pergunta"]},
+    },
+    {
         "name": "marcar_rotina",
-        "description": "Marca que a Amanda fez uma rotina hoje (fura mais um no cartão da rotina no Dashboard). "
-                       "Use para coisas como alongamento, exercícios físicos, skin care.",
+        "description": "Marca que a Amanda fez uma rotina hoje (fura mais um no cartão da rotina no Kinvila). "
+                       "Use para coisas como alongamento, exercícios físicos, skin care. "
+                       "Se mais de uma rotina combinar com o que ela falou, não escolha: pergunte qual.",
         "input_schema": {"type": "object", "properties": {
             "rotina": {"type": "string", "description": "Nome da rotina, de preferência como aparece na lista"}},
             "required": ["rotina"]},
     },
     {
         "name": "adicionar_lembrete",
-        "description": "Cria um lembrete de data única no Dashboard. Aparece no dia marcado e some quando concluído.",
+        "description": "Cria um lembrete de data única no Kinvila. Aparece no dia marcado e some quando concluído. "
+                       "Use quando ela pedir para ser lembrada ou disser um dia. Para tarefa sem data, use adicionar_tarefa.",
         "input_schema": {"type": "object", "properties": {
             "titulo": {"type": "string", "description": "O que lembrar, curto, começando com verbo. Ex.: 'Ligar pro contador'"},
             "data": {"type": "string", "description": "Data no formato AAAA-MM-DD"},
             "esforco": {"type": "string", "enum": ["fácil", "médio", "difícil"],
-                        "description": "Só se a Amanda disser. Padrão: fácil"}},
+                        "description": "Só se a Amanda disser. Padrão: fácil"},
+            "pessoa": {"type": "string",
+                       "description": "Nome da pessoa, só se o lembrete for para outra pessoa (ex.: 'pro Kevin'). "
+                                      "Se for da própria Amanda, não mande"}},
             "required": ["titulo", "data"]},
     },
     {
+        "name": "adicionar_tarefa",
+        "description": "Cria uma tarefa no Kinvila. Tarefa não tem data e fica na lista até ser feita. "
+                       "Use quando ela pedir para adicionar ou criar uma tarefa. Se não der para saber se ela quer "
+                       "tarefa ou lembrete, não crie nada: pergunte.",
+        "input_schema": {"type": "object", "properties": {
+            "titulo": {"type": "string", "description": "O que fazer, curto, começando com verbo. Ex.: 'Limpar a garagem'"},
+            "pessoa": {"type": "string",
+                       "description": "Nome da pessoa, só se a tarefa for para outra pessoa (ex.: 'pro Kevin'). "
+                                      "Se for da própria Amanda, não mande"},
+            "para_todos": {"type": "boolean",
+                           "description": "true só se ela disser que é de todos, da família ou da casa toda"}},
+            "required": ["titulo"]},
+    },
+    {
         "name": "concluir_lembrete",
-        "description": "Marca como feito um lembrete ou tarefa da casa que está na lista de hoje (ex.: lavar roupa).",
+        "description": "Marca como feito um lembrete de hoje ou uma tarefa pendente (ex.: lavar roupa). "
+                       "Se mais de um combinar com o que ela falou, não escolha: pergunte qual.",
         "input_schema": {"type": "object", "properties": {
             "titulo": {"type": "string", "description": "Nome do lembrete ou tarefa"}},
             "required": ["titulo"]},
     },
     {
         "name": "ver_agenda",
-        "description": "Lista os compromissos da agenda (Google Calendar) num dia ou intervalo. "
-                       "Só cobre hoje e os próximos 10 dias. Os eventos de hoje já estão no contexto.",
+        "description": "Lista os compromissos da agenda num dia ou intervalo. Só cobre 14 dias, contando hoje. "
+                       "Os eventos de hoje já estão no contexto.",
         "input_schema": {"type": "object", "properties": {
             "inicio": {"type": "string", "description": "Data inicial AAAA-MM-DD"},
             "fim": {"type": "string", "description": "Data final AAAA-MM-DD (igual à inicial para um dia só)"}},
@@ -116,7 +149,10 @@ def _run_tool(name, args):
     if name == "marcar_rotina":
         return dashboard.punch_routine(args["rotina"])
     if name == "adicionar_lembrete":
-        return dashboard.add_reminder(args["titulo"], args["data"], args.get("esforco", "fácil"))
+        return dashboard.add_reminder(args["titulo"], args["data"], args.get("esforco", "fácil"),
+                                      args.get("pessoa"))
+    if name == "adicionar_tarefa":
+        return dashboard.add_todo(args["titulo"], args.get("pessoa"), args.get("para_todos", False))
     if name == "concluir_lembrete":
         return dashboard.complete_reminder(args["titulo"])
     if name == "ver_agenda":
@@ -130,27 +166,29 @@ def _run_tool(name, args):
     raise RuntimeError(f"ferramenta desconhecida: {name}")
 
 
-# Rotinas e lembretes do Dashboard ficam em cache e são atualizados em segundo plano,
-# para o pedido não esperar o /api/state (que é pesado) a cada vez.
-_ctx = {"routines": [], "due": [], "today": [], "at": 0.0, "error": None}
+# Rotinas e lembretes do Kinvila ficam em cache e são atualizados em segundo plano,
+# para o pedido não esperar a rede a cada vez.
+_ctx = {"routines": [], "due": [], "todos": [], "today": [], "at": 0.0, "error": None}
 _ctx_lock = threading.Lock()
 REFRESH_EVERY = 60          # segundos
 
 
 def refresh_context():
     try:
-        routines = [r["title"] for r in dashboard.routines()]
-        due = [r["title"] for r in dashboard.reminders_due()]
-        today = [f'{e["hora"]} {e["titulo"]}' for e in dashboard.events()]
+        data = dashboard.day()
+        routines = list(dict.fromkeys(r["text"] for r in dashboard.my_routines(data)))   # sem nomes repetidos
+        due = [r["text"] for r in data.get("reminders", [])]
+        todos = [t["text"] for t in dashboard.pending_todos(data)]
+        today = [f'{e["hora"]} {e["titulo"]}'.strip() for e in dashboard.events_from(data)]
         with _ctx_lock:
-            _ctx.update(routines=routines, due=due, today=today, error=None, at=time.time())
+            _ctx.update(routines=routines, due=due, todos=todos, today=today, error=None, at=time.time())
     except Exception as e:
         with _ctx_lock:
             _ctx.update(error=str(e), at=time.time())
 
 
 def start_context_refresher():
-    """Atualiza o cache do Dashboard a cada minuto, em segundo plano."""
+    """Atualiza o cache do Kinvila a cada minuto, em segundo plano."""
     def loop():
         while True:
             refresh_context()
@@ -172,11 +210,12 @@ def _context():
                      f"sem perguntar. Temperaturas em {unit}.")
     with _ctx_lock:
         if _ctx["routines"]:
-            lines.append("Rotinas no Dashboard: " + ", ".join(_ctx["routines"]) + ".")
-            lines.append("Lembretes e tarefas pendentes hoje: " + (", ".join(_ctx["due"]) or "nenhum") + ".")
+            lines.append("Rotinas no Kinvila: " + ", ".join(_ctx["routines"]) + ".")
+            lines.append("Lembretes pendentes hoje: " + (", ".join(_ctx["due"]) or "nenhum") + ".")
+            lines.append("Tarefas pendentes: " + ("; ".join(_ctx["todos"]) or "nenhuma") + ".")
             lines.append("Agenda de hoje: " + ("; ".join(_ctx["today"]) or "nada marcado") + ".")
         if _ctx["error"]:
-            lines.append(f"(Dashboard não respondeu na última checagem: {_ctx['error']})")
+            lines.append(f"(Kinvila não respondeu na última checagem: {_ctx['error']})")
     return "\n".join(lines)
 
 
@@ -193,6 +232,13 @@ resultados de jogos ou qualquer coisa atual, use web_search e resuma o principal
 Não narre o que vai fazer ("vou pesquisar..."): responda só com o resultado final.
 Para datas relativas ("sexta", "amanhã", "semana que vem"), calcule a partir da data de hoje.
 Se o pedido for ambíguo ou algo não for possível, diga em uma frase.
+Lembrete tem dia ("me lembra de... sexta"); tarefa não tem data e fica na lista até ser feita ("adiciona a tarefa...").
+Se ela pedir para anotar ou adicionar algo sem deixar claro qual dos dois, não crie nada e pergunte: tarefa ou lembrete?
+Se pedir uma tarefa com dia marcado, também pergunte, porque tarefa não guarda data.
+Lembrete sem dia: pergunte para quando é, não escolha hoje por conta própria.
+Sempre que você precisar de uma resposta dela para continuar, use a ferramenta perguntar: é a única forma de ouvir a
+resposta. Nunca faça esse tipo de pergunta no texto final. Provocações que não esperam resposta podem ir no texto.
+Se a resposta dela for uma desistência, não faça nada e diga só algo curto. Se for um pedido novo, atenda o novo.
 
 Sua resposta final será FALADA por uma voz sintetizada:
 - Comece com uma direção de voz curta entre colchetes, ex.: [animada], [dramática, ofendida], [satisfeita].
@@ -203,10 +249,24 @@ Sua resposta final será FALADA por uma voz sintetizada:
 
 
 def handle(text):
+    """Um pedido só, sem continuar a conversa: devolve o que falar."""
+    return converse(text)[0]
+
+
+def converse(text, pending=None, can_ask=True):
+    """Atende um pedido, ou a resposta a uma pergunta (pending = o que a chamada anterior devolveu).
+
+    Devolve (fala, pending). pending só vem preenchido quando a fala é uma pergunta que espera resposta.
+    can_ask=False: se ela ainda quiser perguntar, desiste.
+    """
     if not os.environ.get("ANTHROPIC_API_KEY"):
         raise RuntimeError("ANTHROPIC_API_KEY não encontrada. Confira ~/piranha/.env")
     client = anthropic.Anthropic()      # lê ANTHROPIC_API_KEY do ambiente (.env)
-    messages = [{"role": "user", "content": text}]
+    if pending:                         # continua o pedido: a resposta dela é o resultado da ferramenta perguntar
+        answer = {"type": "tool_result", "tool_use_id": pending["ask_id"], "content": f"Ela respondeu: {text}"}
+        messages = pending["messages"] + [{"role": "user", "content": pending["results"] + [answer]}]
+    else:
+        messages = [{"role": "user", "content": text}]
     system = SYSTEM + "\n\n" + _context()
     changed = False
     for _ in range(MAX_TURNS):
@@ -218,7 +278,7 @@ def handle(text):
             messages.append({"role": "assistant", "content": resp.content})
             continue
         if resp.stop_reason != "tool_use":
-            if changed:                     # algo mudou no Dashboard: atualiza o cache sem esperar
+            if changed:                     # algo mudou no Kinvila: atualiza o cache sem esperar
                 threading.Thread(target=refresh_context, daemon=True).start()
             # só o texto depois da última busca/ferramenta (o que vem antes é "pensando alto")
             last_tool = max((i for i, b in enumerate(resp.content) if b.type != "text"), default=-1)
@@ -227,11 +287,14 @@ def handle(text):
                 text = "".join(b.text for b in resp.content if b.type == "text").strip()
             if resp.stop_reason == "max_tokens" and "." in text:
                 text = text[:text.rfind(".") + 1]     # cortou no meio: termina na última frase completa
-            return text
+            return text, None
         messages.append({"role": "assistant", "content": resp.content})
-        results = []
+        results, ask = [], None
         for block in resp.content:
             if block.type != "tool_use":
+                continue
+            if block.name == "perguntar" and ask is None:
+                ask = block                 # o resultado vem depois, quando ela responder
                 continue
             try:
                 t1 = time.time()
@@ -244,8 +307,15 @@ def handle(text):
                 print(f"[cérebro] {block.name} falhou: {e}")
                 results.append({"type": "tool_result", "tool_use_id": block.id,
                                 "content": str(e), "is_error": True})
+        if ask:
+            if changed:
+                threading.Thread(target=refresh_context, daemon=True).start()
+            question = str(ask.input.get("pergunta", "")).strip()
+            if not can_ask or not question:
+                return GIVE_UP, None
+            return question, {"messages": messages, "results": results, "ask_id": ask.id}
         messages.append({"role": "user", "content": results})
-    return "[confusa] Me enrolei toda. Pode pedir de novo?"
+    return "[confusa] Me enrolei toda. Pede de novo, vai.", None
 
 
 if __name__ == "__main__":

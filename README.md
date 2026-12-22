@@ -2,7 +2,7 @@
 
 Uma planta carnívora robô que mora na mesa: segue o seu rosto, fala com voz de personagem,
 lembra de beber água, alongar e almoçar, e responde quando você chama **"Piranha!"**,
-marcando rotinas e criando lembretes no Family Dashboard.
+marcando rotinas e criando lembretes e tarefas no Kinvila, o dashboard da família.
 
 Roda num **Raspberry Pi 5** com uma placa de servos PCA9685, câmera IMX708, microfone e
 alto-falante USB.
@@ -14,7 +14,7 @@ alto-falante USB.
 | Segue o rosto | Câmera na cabeça + detector YuNet (OpenCV) movendo os servos de giro e inclinação |
 | Fala | Fish Audio (nuvem, com direção de voz) ou Piper (offline), com a boca sincronizada ao som |
 | Ouve "Piranha" | Vosk offline para a palavra de ativação; Fish Audio, Whisper ou Vosk para transcrever |
-| Entende pedidos | Claude API com ferramentas: rotinas, lembretes, agenda, água e busca na web |
+| Entende pedidos | Claude API com ferramentas: rotinas, lembretes, tarefas, agenda, água e busca na web |
 | Água | Lembra a cada 20 min no horário de trabalho; conta goles e garrafas |
 | Lembretes falados | Horário fixo ou com frequência (`reminders.json`) |
 | Modo reunião | Botão no PC deixa a piranha calada e surda; os lembretes ficam para depois |
@@ -31,7 +31,7 @@ alto-falante USB.
 | `talk.py` | Garante uma fala por vez; guarda lembretes durante reuniões |
 | `listen.py` | Ouvido: palavra de ativação, gravação e transcrição |
 | `brain.py` | Personalidade e ferramentas da Claude |
-| `dashboard.py` | Cliente da API do Family Dashboard |
+| `dashboard.py` | Cliente da API do Kinvila |
 | `water.py` | Lembrete de água + servidor HTTP (porta 8090) para os apps do desktop |
 | `meeting.py` | Estado do modo reunião |
 | `reminders.json` | Lembretes falados |

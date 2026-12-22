@@ -17,7 +17,7 @@ else
 fi
 
 echo "== 3/4 Conferindo o .env"
-for key in ANTHROPIC_API_KEY FISH_API_KEY DASHBOARD_URL; do
+for key in ANTHROPIC_API_KEY FISH_API_KEY KINVILA_DEVICE_KEY; do
   if grep -q "^$key=" .env 2>/dev/null; then
     echo "ok: $key"
   else
